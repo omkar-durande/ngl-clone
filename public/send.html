@@ -2,8 +2,19 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Send Anonymous Message</title>
+
+    <!-- Open Graph / Social Meta Tags (for Instagram, WhatsApp, etc.) -->
+    <meta property="og:title" content="Send me an anonymous message! 💬">
+    <meta property="og:description" content="Send anonymous messages secretly. Your identity will never be revealed!">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="/og-image.svg">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Send me an anonymous message! 💬">
+    <meta name="twitter:description" content="Send anonymous messages secretly. Your identity will never be revealed!">
+    <meta name="theme-color" content="#764ba2">
+
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
@@ -11,9 +22,33 @@
         .bg-gradient { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
         .card-shadow { box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.15); }
         .textarea-focus:focus { outline: none; ring: 2px; ring-color: #8b5cf6; border-color: #8b5cf6; }
+
+        /* Instant loading screen (no external deps) */
+        #loadingScreen {
+            position: fixed; inset: 0; z-index: 9999;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            transition: opacity 0.3s ease;
+        }
+        #loadingScreen.hide { opacity: 0; pointer-events: none; }
+        .loader-dot { width: 12px; height: 12px; border-radius: 50%; background: white; display: inline-block; margin: 0 4px; animation: bounce 1.4s infinite ease-in-out both; }
+        .loader-dot:nth-child(1) { animation-delay: -0.32s; }
+        .loader-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
     </style>
 </head>
 <body class="min-h-screen bg-gradient flex items-center justify-center p-4">
+    <!-- Instant loading screen -->
+    <div id="loadingScreen">
+        <div style="font-size:48px; margin-bottom:16px;">💬</div>
+        <div style="color:white; font-size:18px; font-weight:600; margin-bottom:20px;">Loading...</div>
+        <div>
+            <span class="loader-dot"></span>
+            <span class="loader-dot"></span>
+            <span class="loader-dot"></span>
+        </div>
+    </div>
     <div class="w-full max-w-md">
         <!-- Header -->
         <div class="text-center mb-8">
@@ -311,6 +346,10 @@
 
         // Focus textarea on load
         messageInput.focus();
+
+        // Hide loading screen
+        const ls = document.getElementById('loadingScreen');
+        if (ls) { ls.classList.add('hide'); setTimeout(() => ls.remove(), 300); }
     </script>
 </body>
 </html>
