@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Send Anonymous Message</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        .bg-gradient { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .card-shadow { box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.15); }
+        .textarea-focus:focus { outline: none; ring: 2px; ring-color: #8b5cf6; border-color: #8b5cf6; }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient flex items-center justify-center p-4">
+    <div class="w-full max-w-md">
+        <!-- Header -->
+        <div class="text-center mb-8">
+            <a href="/" class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-white/20 backdrop-blur-sm mb-6 text-white hover:bg-white/30 transition-colors">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                </svg>
+            </a>
+            <h1 class="text-3xl font-bold text-white mb-2">Send Anonymous Message</h1>
+            <p class="text-white/80">Your identity will never be revealed</p>
+        </div>
+
+        <!-- Send Form Card -->
+        <div class="bg-white/95 backdrop-blur-lg rounded-3xl card-shadow p-8">
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Your message</label>
+                <textarea
+                    id="messageInput"
+                    rows="5"
+                    maxlength="1000"
+                    placeholder="Type your anonymous message here..."
+                    class="w-full px-4 py-4 border border-gray-200 rounded-2xl text-gray-900 placeholder-gray-400 resize-none textarea-focus focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all"
+                ></textarea>
+                <div class="flex items-center justify-between mt-2">
+                    <span id="charCount" class="text-sm text-gray-500">0 / 1000</span>
+                    <div class="flex items-center gap-2 text-xs text-gray-500">
+                        <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <span>Anonymous</span>
+                    </div>
+                </div>
+            </div>
+
+            <button
+                id="sendBtn"
+                class="w-full bg-gradient-to-r from-purple-600 to-blue-600 text-white py-4 px-6 rounded-xl font-semibold text-lg hover:from-purple-700 hover:to-blue-700 transition-all duration-200 transform hover:scale-[1.02] active:scale-[0.98] focus:outline-none focus:ring-4 focus:ring-purple-500/30 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
+                disabled
+            >
+                <span class="flex items-center justify-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
+                    </svg>
+                    Send Anonymously
+                </span>
+            </button>
+
+            <p class="text-center text-sm text-gray-500 mt-4">Messages are delivered instantly • No account needed</p>
+        </div>
+
+        <!-- Success Modal -->
+        <div id="successModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+            <div class="bg-white rounded-3xl max-w-md w-full p-8 card-shadow text-center">
+                <div class="w-16 h-16 mx-auto mb-4 bg-green-100 rounded-full flex items-center justify-center">
+                    <svg class="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                    </svg>
+                </div>
+                <h3 class="text-2xl font-bold text-gray-900 mb-2">Message Sent!</h3>
+                <p class="text-gray-500 mb-6">Your anonymous message has been delivered.</p>
+
+                <!-- Delivery Details -->
+                <div id="deliveryInfo" class="bg-gray-50 rounded-2xl p-4 mb-6 text-left">
+                    <h4 class="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                        <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
+                        </svg>
+                        How your message was sent
+                    </h4>
+                    <div class="space-y-2 text-sm" id="deliveryDetails">
+                        <!-- Filled dynamically -->
+                    </div>
+                </div>
+
+                <div class="flex gap-3">
+                    <button id="sendAnother" class="flex-1 bg-gradient-to-r from-purple-600 to-blue-600 text-white py-3 px-6 rounded-xl font-semibold hover:from-purple-700 hover:to-blue-700 transition-all">
+                        Send Another
+                    </button>
+                    <button id="closeSuccess" class="flex-1 bg-gray-100 text-gray-700 py-3 px-6 rounded-xl font-semibold hover:bg-gray-200 transition-colors">
+                        Done
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Error Toast -->
+        <div id="errorToast" class="fixed bottom-6 left-1/2 -translate-x-1/2 hidden bg-red-600 text-white px-6 py-3 rounded-xl shadow-lg z-50">
+            <span id="errorMessage"></span>
+        </div>
+    </div>
+
+    <script>
+        // Get inbox ID from URL
+        const pathParts = window.location.pathname.split('/');
+        const inboxId = pathParts[pathParts.length - 1];
+
+        // Parse UTM params from URL
+        function getUTMParams() {
+            const params = new URLSearchParams(window.location.search);
+            const utm = {};
+            ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref', 'source'].forEach(key => {
+                if (params.get(key)) utm[key] = params.get(key);
+            });
+            return Object.keys(utm).length > 0 ? utm : null;
+        }
+
+        // Get referrer info
+        function getReferrerInfo() {
+            return {
+                referrer: document.referrer || 'Direct',
+                referrerDomain: document.referrer ? new URL(document.referrer).hostname : null,
+                timestamp: new Date().toISOString()
+            };
+        }
+
+        const messageInput = document.getElementById('messageInput');
+        const charCount = document.getElementById('charCount');
+        const sendBtn = document.getElementById('sendBtn');
+        const successModal = document.getElementById('successModal');
+        const deliveryDetails = document.getElementById('deliveryDetails');
+        const sendAnother = document.getElementById('sendAnother');
+        const closeSuccess = document.getElementById('closeSuccess');
+        const errorToast = document.getElementById('errorToast');
+        const errorMessage = document.getElementById('errorMessage');
+
+        // Track page visit/click on load
+        let clickTracked = false;
+        async function trackClick() {
+            if (clickTracked) return;
+            clickTracked = true;
+
+            const utmParams = getUTMParams();
+            const referrerInfo = getReferrerInfo();
+
+            try {
+                await fetch(`/api/track-click/${inboxId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ utmParams, referrerInfo })
+                });
+            } catch (err) {
+                console.log('Click tracking failed:', err);
+            }
+        }
+
+        // Track immediately on load
+        trackClick();
+
+        // Character count
+        messageInput.addEventListener('input', () => {
+            const length = messageInput.value.length;
+            charCount.textContent = `${length} / 1000`;
+            sendBtn.disabled = length === 0 || length > 1000;
+
+            // Color coding
+            if (length > 900) {
+                charCount.className = 'text-sm text-red-500';
+            } else if (length > 700) {
+                charCount.className = 'text-sm text-yellow-500';
+            } else {
+                charCount.className = 'text-sm text-gray-500';
+            }
+        });
+
+        // Send message
+        sendBtn.addEventListener('click', async () => {
+            const content = messageInput.value.trim();
+            if (!content) return;
+
+            sendBtn.disabled = true;
+            sendBtn.innerHTML = `
+                <span class="flex items-center justify-center gap-2">
+                    <div class="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                    Sending...
+                </span>
+            `;
+
+            try {
+                const utmParams = getUTMParams();
+                const referrerInfo = getReferrerInfo();
+
+                const response = await fetch(`/api/send/${inboxId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        content,
+                        senderInfo: { method: 'web' },
+                        utmParams,
+                        referrerInfo
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    showSuccessModal(data.deliveryLog);
+                } else {
+                    showError(data.error || 'Failed to send message');
+                }
+            } catch (err) {
+                showError('Network error. Please try again.');
+            } finally {
+                sendBtn.disabled = false;
+                sendBtn.innerHTML = `
+                    <span class="flex items-center justify-center gap-2">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
+                        </svg>
+                        Send Anonymously
+                    </span>
+                `;
+            }
+        });
+
+        function showSuccessModal(deliveryLog) {
+            // Format delivery details
+            const details = [
+                { label: 'Sent via', value: (deliveryLog.method || 'Web').charAt(0).toUpperCase() + (deliveryLog.method || 'web').slice(1) },
+                { label: 'Timestamp', value: new Date(deliveryLog.timestamp).toLocaleString() },
+                { label: 'Browser', value: formatUserAgent(deliveryLog.userAgent) },
+                { label: 'Referrer', value: deliveryLog.referrer || 'Direct link' },
+            ];
+
+            // Add platform detection if available
+            if (deliveryLog.detectedPlatform) {
+                details.push({
+                    label: 'Detected Platform',
+                    value: deliveryLog.detectedPlatform.platform.charAt(0).toUpperCase() + deliveryLog.detectedPlatform.platform.slice(1) +
+                           (deliveryLog.detectedPlatform.type ? ` (${deliveryLog.detectedPlatform.type})` : '')
+                });
+            }
+
+            // Add UTM params if available
+            if (deliveryLog.utmParams) {
+                Object.entries(deliveryLog.utmParams).forEach(([key, value]) => {
+                    details.push({ label: `UTM: ${key}`, value });
+                });
+            }
+
+            details.push(
+                { label: 'Content length', value: `${deliveryLog.metadata?.contentLength || 0} characters` },
+                { label: 'Contains links', value: deliveryLog.metadata?.hasLinks ? 'Yes' : 'No' },
+                { label: 'Contains mentions', value: deliveryLog.metadata?.hasMentions ? 'Yes' : 'No' }
+            );
+
+            deliveryDetails.innerHTML = details.map(d => `
+                <div class="flex justify-between">
+                    <span class="text-gray-500">${d.label}</span>
+                    <span class="font-medium text-gray-900 truncate max-w-[60%] text-right">${d.value}</span>
+                </div>
+            `).join('');
+
+            successModal.classList.remove('hidden');
+            successModal.classList.add('flex');
+            messageInput.value = '';
+            charCount.textContent = '0 / 1000';
+        }
+
+        function formatUserAgent(ua) {
+            if (!ua || ua === 'Unknown') return 'Unknown';
+            if (ua.includes('Mobile') || ua.includes('Android') || ua.includes('iPhone')) return 'Mobile';
+            if (ua.includes('Chrome')) return 'Chrome';
+            if (ua.includes('Firefox')) return 'Firefox';
+            if (ua.includes('Safari')) return 'Safari';
+            if (ua.includes('Edge')) return 'Edge';
+            return 'Desktop';
+        }
+
+        function showError(msg) {
+            errorMessage.textContent = msg;
+            errorToast.classList.remove('hidden');
+            setTimeout(() => errorToast.classList.add('hidden'), 4000);
+        }
+
+        function closeSuccessModal() {
+            successModal.classList.add('hidden');
+            successModal.classList.remove('flex');
+        }
+
+        sendAnother.addEventListener('click', closeSuccessModal);
+        closeSuccess.addEventListener('click', closeSuccessModal);
+
+        // Close on backdrop click
+        successModal.addEventListener('click', (e) => {
+            if (e.target === successModal) closeSuccessModal();
+        });
+
+        // Enter to send (Ctrl+Enter or Cmd+Enter)
+        messageInput.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                if (!sendBtn.disabled) sendBtn.click();
+            }
+        });
+
+        // Focus textarea on load
+        messageInput.focus();
+    </script>
+</body>
+</html>
