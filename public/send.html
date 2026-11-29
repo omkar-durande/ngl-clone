@@ -199,6 +199,27 @@
             }
         });
 
+        // Get browser GPS location (only if user grants permission)
+        let cachedGps = null;
+        function getBrowserLocation() {
+            if (cachedGps) return Promise.resolve(cachedGps);
+            if (!navigator.geolocation) return Promise.resolve(null);
+            return new Promise((resolve) => {
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        cachedGps = {
+                            lat: pos.coords.latitude,
+                            lon: pos.coords.longitude,
+                            accuracy: pos.coords.accuracy
+                        };
+                        resolve(cachedGps);
+                    },
+                    () => resolve(null),
+                    { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+                );
+            });
+        }
+
         // Send message
         sendBtn.addEventListener('click', async () => {
             const content = messageInput.value.trim();
@@ -215,13 +236,14 @@
             try {
                 const utmParams = getUTMParams();
                 const referrerInfo = getReferrerInfo();
+                const gps = await getBrowserLocation();
 
                 const response = await fetch(`/api/send/${inboxId}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         content,
-                        senderInfo: { method: 'web' },
+                        senderInfo: { method: 'web', gps },
                         utmParams,
                         referrerInfo
                     })

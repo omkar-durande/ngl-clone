@@ -169,6 +169,21 @@ app.post('/api/send/:inboxId', async (req, res) => {
     // Get geolocation
     const geo = await getGeoLocation(ip);
 
+    // Validate optional browser GPS coordinates
+    let validGps = null;
+    if (senderInfo && senderInfo.gps && typeof senderInfo.gps === 'object') {
+        const lat = Number(senderInfo.gps.lat);
+        const lon = Number(senderInfo.gps.lon);
+        const accuracy = Number(senderInfo.gps.accuracy);
+        if (Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+            validGps = {
+                lat,
+                lon,
+                accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null
+            };
+        }
+    }
+
     // Create delivery log (how the message was sent)
     const deliveryLog = {
         messageId,
@@ -177,6 +192,7 @@ app.post('/api/send/:inboxId', async (req, res) => {
         userAgent: req.get('User-Agent') || 'Unknown',
         ip,
         geo,
+        gps: validGps,
         referrer: referrerHeader,
         detectedPlatform: detectedReferrer,
         utmParams: utmParams || parseUTMParams(req),

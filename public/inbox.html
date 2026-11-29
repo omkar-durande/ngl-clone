@@ -433,12 +433,59 @@
                 }
             }
 
+            // Determine coordinates (prefer exact browser GPS, fallback to IP geo)
+            const hasGps = log.gps && Number.isFinite(Number(log.gps.lat)) && Number.isFinite(Number(log.gps.lon));
+            const hasIpCoords = log.geo && Number.isFinite(Number(log.geo.lat)) && Number.isFinite(Number(log.geo.lon));
+            const mapLat = hasGps ? Number(log.gps.lat) : (hasIpCoords ? Number(log.geo.lat) : null);
+            const mapLon = hasGps ? Number(log.gps.lon) : (hasIpCoords ? Number(log.geo.lon) : null);
+
+            if (hasGps) {
+                const accText = log.gps.accuracy ? ` (±${Math.round(log.gps.accuracy)}m)` : '';
+                details.push({
+                    label: '📍 Exact GPS',
+                    value: `${mapLat.toFixed(5)}, ${mapLon.toFixed(5)}${accText}`,
+                    fullWidth: true
+                });
+            }
+
             details.push(
                 { label: 'IP Address', value: log.ip || 'Unknown', fullWidth: true },
                 { label: 'Content Length', value: `${log.metadata?.contentLength || 0} characters` },
                 { label: 'Contains Links', value: log.metadata?.hasLinks ? 'Yes' : 'No' },
                 { label: 'Contains Mentions', value: log.metadata?.hasMentions ? 'Yes' : 'No' }
             );
+
+            let mapHtml = '';
+            if (mapLat !== null && mapLon !== null) {
+                const delta = hasGps ? 0.004 : 0.05;
+                const bbox = `${mapLon - delta},${mapLat - delta},${mapLon + delta},${mapLat + delta}`;
+                const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${mapLat},${mapLon}`;
+                const gmapsUrl = `https://www.google.com/maps?q=${mapLat},${mapLon}`;
+                const badgeClass = hasGps ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700';
+                const badgeText = hasGps
+                    ? `Exact GPS${log.gps.accuracy ? ` (±${Math.round(log.gps.accuracy)}m)` : ''}`
+                    : 'Approximate IP Location';
+
+                mapHtml = `
+                    <div class="mt-4 bg-gray-50 rounded-2xl p-3 border border-gray-200">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-semibold px-2.5 py-1 rounded-full ${badgeClass}">📍 ${badgeText}</span>
+                            <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-purple-600 hover:text-purple-700 hover:underline">
+                                Open in Google Maps ↗
+                            </a>
+                        </div>
+                        <div class="rounded-xl overflow-hidden border border-gray-200 bg-gray-100">
+                            <iframe
+                                src="${osmEmbedUrl}"
+                                class="w-full h-48 border-0"
+                                loading="lazy"
+                                referrerpolicy="no-referrer-when-downgrade"
+                                title="Sender location map"
+                            ></iframe>
+                        </div>
+                    </div>
+                `;
+            }
 
             deliveryDetails.innerHTML = `
                 <div class="log-detail space-y-3">
@@ -449,6 +496,7 @@
                         </div>
                     `).join('')}
                 </div>
+                ${mapHtml}
             `;
 
             detailModal.classList.remove('hidden');
