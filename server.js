@@ -13,6 +13,57 @@ const messages = new Map();
 const messageLogs = new Map(); // Track how messages were sent
 const clickLogs = new Map();   // Track link clicks (separate from messages)
 
+// IP Geolocation cache (avoid repeated API calls for same IP)
+const geoCache = new Map();
+const GEO_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+
+// Helper: Get geolocation for IP (uses ipapi.co free tier - 1000 req/day)
+async function getGeoLocation(ip) {
+    // Skip local/private IPs
+    if (!ip || ip === '::1' || ip === '127.0.0.1' || ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.')) {
+        return { city: 'Local', region: 'Local', country: 'Local', countryCode: 'LOC', isp: 'Local Network' };
+    }
+
+    // Check cache
+    const cached = geoCache.get(ip);
+    if (cached && Date.now() - cached.timestamp < GEO_CACHE_TTL) {
+        return cached.data;
+    }
+
+    try {
+        // Use ipapi.co (free, no API key needed for basic usage)
+        const response = await fetch(`https://ipapi.co/${ip}/json/`, {
+            headers: { 'User-Agent': 'ngl-clone/1.0' },
+            timeout: 3000
+        });
+
+        if (response.ok) {
+            const data = await response.json();
+            const geo = {
+                city: data.city || 'Unknown',
+                region: data.region || 'Unknown',
+                country: data.country_name || 'Unknown',
+                countryCode: data.country_code || 'XX',
+                isp: data.org || 'Unknown',
+                lat: data.latitude,
+                lon: data.longitude,
+                timezone: data.timezone
+            };
+
+            // Cache it
+            geoCache.set(ip, { data: geo, timestamp: Date.now() });
+            return geo;
+        }
+    } catch (err) {
+        console.log('Geo lookup failed for', ip, err.message);
+    }
+
+    // Fallback
+    const fallback = { city: 'Unknown', region: 'Unknown', country: 'Unknown', countryCode: 'XX', isp: 'Unknown' };
+    geoCache.set(ip, { data: fallback, timestamp: Date.now() });
+    return fallback;
+}
+
 // Helper: Parse UTM parameters
 function parseUTMParams(req) {
     const parsed = url.parse(req.url, true);
@@ -90,7 +141,7 @@ app.post('/api/send/:inboxId', async (req, res) => {
     const { content, senderInfo = {}, utmParams, referrerInfo } = req.body;
 
     if (!content || content.trim().length === 0) {
-        return res.status(400).json({ error: 'Message content is required' });
+        return res.status(400).json({ error: 'Message content required' });
     }
 
     if (!inboxes.has(inboxId)) {
@@ -99,6 +150,9 @@ app.post('/api/send/:inboxId', async (req, res) => {
 
     const messageId = uuidv4();
     const timestamp = new Date().toISOString();
+
+    // Get IP (check X-Forwarded-For for testing/proxy scenarios)
+    const ip = req.get('X-Forwarded-For')?.split(',')[0]?.trim() || req.ip || req.connection.remoteAddress;
 
     // Create message object
     const message = {
@@ -112,13 +166,17 @@ app.post('/api/send/:inboxId', async (req, res) => {
     const referrerHeader = req.get('Referrer') || req.get('Referer') || 'Direct';
     const detectedReferrer = detectInstagramReferrer(referrerHeader);
 
+    // Get geolocation
+    const geo = await getGeoLocation(ip);
+
     // Create delivery log (how the message was sent)
     const deliveryLog = {
         messageId,
         timestamp,
         method: senderInfo.method || 'web',
         userAgent: req.get('User-Agent') || 'Unknown',
-        ip: req.ip || req.connection.remoteAddress,
+        ip,
+        geo,
         referrer: referrerHeader,
         detectedPlatform: detectedReferrer,
         utmParams: utmParams || parseUTMParams(req),
@@ -174,7 +232,7 @@ app.get('/api/qr/:inboxId', async (req, res) => {
 });
 
 // Track link clicks (call this when send page loads)
-app.post('/api/track-click/:inboxId', (req, res) => {
+app.post('/api/track-click/:inboxId', async (req, res) => {
     const { inboxId } = req.params;
     const { utmParams, referrerInfo } = req.body;
 
@@ -185,13 +243,20 @@ app.post('/api/track-click/:inboxId', (req, res) => {
     const clickId = uuidv4();
     const timestamp = new Date().toISOString();
 
+    // Get IP (check X-Forwarded-For for testing/proxy scenarios)
+    const ip = req.get('X-Forwarded-For')?.split(',')[0]?.trim() || req.ip || req.connection.remoteAddress;
+
     const referrerHeader = req.get('Referrer') || req.get('Referer') || 'Direct';
     const detectedReferrer = detectInstagramReferrer(referrerHeader);
+
+    // Get geolocation
+    const geo = await getGeoLocation(ip);
 
     const clickLog = {
         clickId,
         timestamp,
-        ip: req.ip || req.connection.remoteAddress,
+        ip,
+        geo,
         userAgent: req.get('User-Agent') || 'Unknown',
         referrer: referrerHeader,
         detectedPlatform: detectedReferrer,
@@ -203,7 +268,7 @@ app.post('/api/track-click/:inboxId', (req, res) => {
     inboxClicks.unshift(clickLog);
     clickLogs.set(inboxId, inboxClicks);
 
-    res.json({ success: true, clickId });
+    res.json({ success: true, clickId, geo });
 });
 
 // Get click analytics for inbox
@@ -220,6 +285,8 @@ app.get('/api/analytics/:inboxId', (req, res) => {
     // Aggregate analytics
     const platformCounts = {};
     const utmSources = {};
+    const countryCounts = {};
+    const cityCounts = {};
     const hourlyClicks = {};
     const hourlyMessages = {};
 
@@ -237,6 +304,13 @@ app.get('/api/analytics/:inboxId', (req, res) => {
         if (item.utmParams?.utm_source) {
             utmSources[item.utmParams.utm_source] = (utmSources[item.utmParams.utm_source] || 0) + 1;
         }
+        // Geolocation aggregation
+        if (item.geo?.country) {
+            countryCounts[item.geo.country] = (countryCounts[item.geo.country] || 0) + 1;
+        }
+        if (item.geo?.city) {
+            cityCounts[item.geo.city] = (cityCounts[item.geo.city] || 0) + 1;
+        }
     });
 
     res.json({
@@ -245,6 +319,8 @@ app.get('/api/analytics/:inboxId', (req, res) => {
         conversionRate: clicks.length > 0 ? ((logs.length / clicks.length) * 100).toFixed(1) : 0,
         platformBreakdown: platformCounts,
         utmSources,
+        countryBreakdown: countryCounts,
+        cityBreakdown: cityCounts,
         hourlyClicks,
         hourlyMessages,
         recentClicks: clicks.slice(0, 20),
@@ -299,6 +375,10 @@ app.get('/send/:inboxId', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'send.html'));
 });
 
-app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`Server running on http://localhost:${PORT}`);
+    });
+}
+
+module.exports = app;
