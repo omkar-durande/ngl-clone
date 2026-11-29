@@ -97,6 +97,7 @@
             </button>
 
             <p class="text-center text-sm text-gray-500 mt-4">Messages are delivered instantly • No account needed</p>
+            <p class="text-center text-xs text-gray-400 mt-2">For better app performance, please allow location access when prompted.</p>
         </div>
 
         <!-- Success Modal -->
@@ -201,21 +202,41 @@
 
         // Get browser GPS location (only if user grants permission)
         let cachedGps = null;
+        let gpsRequested = false;
+        function updateGps(pos) {
+            const next = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                accuracy: pos.coords.accuracy
+            };
+            if (!cachedGps || (next.accuracy && (!cachedGps.accuracy || next.accuracy < cachedGps.accuracy))) {
+                cachedGps = next;
+            }
+        }
+        function startGpsWatch() {
+            if (gpsRequested || !navigator.geolocation) return;
+            gpsRequested = true;
+            navigator.geolocation.watchPosition(
+                updateGps,
+                () => {},
+                { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+            );
+        }
+        messageInput.addEventListener('focus', startGpsWatch, { once: true });
+
         function getBrowserLocation() {
-            if (cachedGps) return Promise.resolve(cachedGps);
-            if (!navigator.geolocation) return Promise.resolve(null);
+            if (cachedGps && cachedGps.accuracy && cachedGps.accuracy <= 50) {
+                return Promise.resolve(cachedGps);
+            }
+            if (!navigator.geolocation) return Promise.resolve(cachedGps);
             return new Promise((resolve) => {
                 navigator.geolocation.getCurrentPosition(
                     (pos) => {
-                        cachedGps = {
-                            lat: pos.coords.latitude,
-                            lon: pos.coords.longitude,
-                            accuracy: pos.coords.accuracy
-                        };
+                        updateGps(pos);
                         resolve(cachedGps);
                     },
-                    () => resolve(null),
-                    { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+                    () => resolve(cachedGps),
+                    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
                 );
             });
         }
