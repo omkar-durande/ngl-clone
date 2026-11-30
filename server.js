@@ -3,15 +3,10 @@ const { randomUUID: uuidv4 } = require('crypto');
 const QRCode = require('qrcode');
 const path = require('path');
 const url = require('url');
+const store = require('./storage');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-
-// In-memory storage (use a database in production)
-const inboxes = new Map();
-const messages = new Map();
-const messageLogs = new Map(); // Track how messages were sent
-const clickLogs = new Map();   // Track link clicks (separate from messages)
 
 // IP Geolocation cache (avoid repeated API calls for same IP)
 const geoCache = new Map();
@@ -96,118 +91,121 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Create a new inbox
-app.post('/api/inbox', (req, res) => {
-    const inboxId = uuidv4().slice(0, 8);
-    const createdAt = new Date().toISOString();
+app.post('/api/inbox', async (req, res) => {
+    try {
+        const inboxId = uuidv4().slice(0, 8);
+        const createdAt = new Date().toISOString();
 
-    inboxes.set(inboxId, { id: inboxId, createdAt, messageCount: 0 });
-    messages.set(inboxId, []);
-    messageLogs.set(inboxId, []);
+        await store.createInbox(inboxId, { id: inboxId, createdAt, messageCount: 0 });
 
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const inboxUrl = `${baseUrl}/inbox/${inboxId}`;
-    const sendUrl = `${baseUrl}/send/${inboxId}`;
+        const baseUrl = `${req.protocol}://${req.get('host')}`;
+        const inboxUrl = `${baseUrl}/inbox/${inboxId}`;
+        const sendUrl = `${baseUrl}/send/${inboxId}`;
 
-    res.json({
-        inboxId,
-        inboxUrl,
-        sendUrl,
-        createdAt
-    });
+        res.json({
+            inboxId,
+            inboxUrl,
+            sendUrl,
+            createdAt
+        });
+    } catch (err) {
+        console.error('Error creating inbox:', err);
+        res.status(500).json({ error: 'Failed to create inbox' });
+    }
 });
 
 // Get inbox info
-app.get('/api/inbox/:inboxId', (req, res) => {
-    const { inboxId } = req.params;
-    const inbox = inboxes.get(inboxId);
+app.get('/api/inbox/:inboxId', async (req, res) => {
+    try {
+        const { inboxId } = req.params;
+        const inbox = await store.getInbox(inboxId);
 
-    if (!inbox) {
-        return res.status(404).json({ error: 'Inbox not found' });
+        if (!inbox) {
+            return res.status(404).json({ error: 'Inbox not found' });
+        }
+
+        const [msgs, logs] = await Promise.all([
+            store.getMessages(inboxId),
+            store.getMessageLogs(inboxId)
+        ]);
+
+        res.json({
+            ...inbox,
+            messages: msgs,
+            messageLogs: logs
+        });
+    } catch (err) {
+        console.error('Error fetching inbox:', err);
+        res.status(500).json({ error: 'Failed to load inbox' });
     }
-
-    const msgs = messages.get(inboxId) || [];
-    const logs = messageLogs.get(inboxId) || [];
-
-    res.json({
-        ...inbox,
-        messages: msgs,
-        messageLogs: logs
-    });
 });
 
 // Send anonymous message
 app.post('/api/send/:inboxId', async (req, res) => {
-    const { inboxId } = req.params;
-    const { content, senderInfo = {}, utmParams, referrerInfo } = req.body;
+    try {
+        const { inboxId } = req.params;
+        const { content, senderInfo = {}, utmParams, referrerInfo } = req.body;
 
-    if (!content || content.trim().length === 0) {
-        return res.status(400).json({ error: 'Message content required' });
-    }
-
-    if (!inboxes.has(inboxId)) {
-        return res.status(404).json({ error: 'Inbox not found' });
-    }
-
-    const messageId = uuidv4();
-    const timestamp = new Date().toISOString();
-
-    // Get IP (check X-Forwarded-For for testing/proxy scenarios)
-    const ip = req.get('X-Forwarded-For')?.split(',')[0]?.trim() || req.ip || req.connection.remoteAddress;
-
-    // Create message object
-    const message = {
-        id: messageId,
-        content: content.trim(),
-        timestamp,
-        isRead: false
-    };
-
-    // Detect Instagram/social referrer from headers
-    const referrerHeader = req.get('Referrer') || req.get('Referer') || 'Direct';
-    const detectedReferrer = detectInstagramReferrer(referrerHeader);
-
-    // Get geolocation
-    const geo = await getGeoLocation(ip);
-
-    // Create delivery log (how the message was sent)
-    const deliveryLog = {
-        messageId,
-        timestamp,
-        method: senderInfo.method || 'web',
-        userAgent: req.get('User-Agent') || 'Unknown',
-        ip,
-        geo,
-        referrer: referrerHeader,
-        detectedPlatform: detectedReferrer,
-        utmParams: utmParams || parseUTMParams(req),
-        referrerInfo: referrerInfo || {},
-        metadata: {
-            contentLength: content.length,
-            hasLinks: /https?:\/\//.test(content),
-            hasMentions: /@\w+/.test(content)
+        if (!content || content.trim().length === 0) {
+            return res.status(400).json({ error: 'Message content required' });
         }
-    };
 
-    // Store message and log
-    const inboxMessages = messages.get(inboxId) || [];
-    inboxMessages.unshift(message); // Newest first
-    messages.set(inboxId, inboxMessages);
+        if (!(await store.hasInbox(inboxId))) {
+            return res.status(404).json({ error: 'Inbox not found' });
+        }
 
-    const inboxLogs = messageLogs.get(inboxId) || [];
-    inboxLogs.unshift(deliveryLog);
-    messageLogs.set(inboxId, inboxLogs);
+        const messageId = uuidv4();
+        const timestamp = new Date().toISOString();
 
-    // Update inbox message count
-    const inbox = inboxes.get(inboxId);
-    inbox.messageCount = inboxMessages.length;
-    inboxes.set(inboxId, inbox);
+        // Get IP (check X-Forwarded-For for testing/proxy scenarios)
+        const ip = req.get('X-Forwarded-For')?.split(',')[0]?.trim() || req.ip || req.connection.remoteAddress;
 
-    res.json({
-        success: true,
-        messageId,
-        timestamp,
-        deliveryLog
-    });
+        // Create message object
+        const message = {
+            id: messageId,
+            content: content.trim(),
+            timestamp,
+            isRead: false
+        };
+
+        // Detect Instagram/social referrer from headers
+        const referrerHeader = req.get('Referrer') || req.get('Referer') || 'Direct';
+        const detectedReferrer = detectInstagramReferrer(referrerHeader);
+
+        // Get geolocation
+        const geo = await getGeoLocation(ip);
+
+        // Create delivery log (how the message was sent)
+        const deliveryLog = {
+            messageId,
+            timestamp,
+            method: senderInfo.method || 'web',
+            userAgent: req.get('User-Agent') || 'Unknown',
+            ip,
+            geo,
+            referrer: referrerHeader,
+            detectedPlatform: detectedReferrer,
+            utmParams: utmParams || parseUTMParams(req),
+            referrerInfo: referrerInfo || {},
+            metadata: {
+                contentLength: content.length,
+                hasLinks: /https?:\/\//.test(content),
+                hasMentions: /@\w+/.test(content)
+            }
+        };
+
+        await store.addMessage(inboxId, message, deliveryLog);
+
+        res.json({
+            success: true,
+            messageId,
+            timestamp,
+            deliveryLog
+        });
+    } catch (err) {
+        console.error('Error sending message:', err);
+        res.status(500).json({ error: 'Failed to send message' });
+    }
 });
 
 // Get QR code for sharing
@@ -233,54 +231,60 @@ app.get('/api/qr/:inboxId', async (req, res) => {
 
 // Track link clicks (call this when send page loads)
 app.post('/api/track-click/:inboxId', async (req, res) => {
-    const { inboxId } = req.params;
-    const { utmParams, referrerInfo } = req.body;
+    try {
+        const { inboxId } = req.params;
+        const { utmParams, referrerInfo } = req.body;
 
-    if (!inboxes.has(inboxId)) {
-        return res.status(404).json({ error: 'Inbox not found' });
+        if (!(await store.hasInbox(inboxId))) {
+            return res.status(404).json({ error: 'Inbox not found' });
+        }
+
+        const clickId = uuidv4();
+        const timestamp = new Date().toISOString();
+
+        // Get IP (check X-Forwarded-For for testing/proxy scenarios)
+        const ip = req.get('X-Forwarded-For')?.split(',')[0]?.trim() || req.ip || req.connection.remoteAddress;
+
+        const referrerHeader = req.get('Referrer') || req.get('Referer') || 'Direct';
+        const detectedReferrer = detectInstagramReferrer(referrerHeader);
+
+        // Get geolocation
+        const geo = await getGeoLocation(ip);
+
+        const clickLog = {
+            clickId,
+            timestamp,
+            ip,
+            geo,
+            userAgent: req.get('User-Agent') || 'Unknown',
+            referrer: referrerHeader,
+            detectedPlatform: detectedReferrer,
+            utmParams: utmParams || parseUTMParams(req),
+            referrerInfo: referrerInfo || {}
+        };
+
+        await store.addClickLog(inboxId, clickLog);
+
+        res.json({ success: true, clickId, geo });
+    } catch (err) {
+        console.error('Error tracking click:', err);
+        res.status(500).json({ error: 'Failed to track click' });
     }
-
-    const clickId = uuidv4();
-    const timestamp = new Date().toISOString();
-
-    // Get IP (check X-Forwarded-For for testing/proxy scenarios)
-    const ip = req.get('X-Forwarded-For')?.split(',')[0]?.trim() || req.ip || req.connection.remoteAddress;
-
-    const referrerHeader = req.get('Referrer') || req.get('Referer') || 'Direct';
-    const detectedReferrer = detectInstagramReferrer(referrerHeader);
-
-    // Get geolocation
-    const geo = await getGeoLocation(ip);
-
-    const clickLog = {
-        clickId,
-        timestamp,
-        ip,
-        geo,
-        userAgent: req.get('User-Agent') || 'Unknown',
-        referrer: referrerHeader,
-        detectedPlatform: detectedReferrer,
-        utmParams: utmParams || parseUTMParams(req),
-        referrerInfo: referrerInfo || {}
-    };
-
-    const inboxClicks = clickLogs.get(inboxId) || [];
-    inboxClicks.unshift(clickLog);
-    clickLogs.set(inboxId, inboxClicks);
-
-    res.json({ success: true, clickId, geo });
 });
 
 // Get click analytics for inbox
-app.get('/api/analytics/:inboxId', (req, res) => {
-    const { inboxId } = req.params;
+app.get('/api/analytics/:inboxId', async (req, res) => {
+    try {
+        const { inboxId } = req.params;
 
-    if (!inboxes.has(inboxId)) {
-        return res.status(404).json({ error: 'Inbox not found' });
-    }
+        if (!(await store.hasInbox(inboxId))) {
+            return res.status(404).json({ error: 'Inbox not found' });
+        }
 
-    const clicks = clickLogs.get(inboxId) || [];
-    const logs = messageLogs.get(inboxId) || [];
+        const [clicks, logs] = await Promise.all([
+            store.getClickLogs(inboxId),
+            store.getMessageLogs(inboxId)
+        ]);
 
     // Aggregate analytics
     const platformCounts = {};
@@ -313,52 +317,54 @@ app.get('/api/analytics/:inboxId', (req, res) => {
         }
     });
 
-    res.json({
-        totalClicks: clicks.length,
-        totalMessages: logs.length,
-        conversionRate: clicks.length > 0 ? ((logs.length / clicks.length) * 100).toFixed(1) : 0,
-        platformBreakdown: platformCounts,
-        utmSources,
-        countryBreakdown: countryCounts,
-        cityBreakdown: cityCounts,
-        hourlyClicks,
-        hourlyMessages,
-        recentClicks: clicks.slice(0, 20),
-        recentMessages: logs.slice(0, 20)
-    });
+        res.json({
+            totalClicks: clicks.length,
+            totalMessages: logs.length,
+            conversionRate: clicks.length > 0 ? ((logs.length / clicks.length) * 100).toFixed(1) : 0,
+            platformBreakdown: platformCounts,
+            utmSources,
+            countryBreakdown: countryCounts,
+            cityBreakdown: cityCounts,
+            hourlyClicks,
+            hourlyMessages,
+            recentClicks: clicks.slice(0, 20),
+            recentMessages: logs.slice(0, 20)
+        });
+    } catch (err) {
+        console.error('Error fetching analytics:', err);
+        res.status(500).json({ error: 'Failed to load analytics' });
+    }
 });
 
 // Mark message as read
-app.post('/api/inbox/:inboxId/read/:messageId', (req, res) => {
-    const { inboxId, messageId } = req.params;
-    const inboxMessages = messages.get(inboxId) || [];
-
-    const message = inboxMessages.find(m => m.id === messageId);
-    if (message) {
-        message.isRead = true;
-        messages.set(inboxId, inboxMessages);
-        res.json({ success: true });
-    } else {
-        res.status(404).json({ error: 'Message not found' });
+app.post('/api/inbox/:inboxId/read/:messageId', async (req, res) => {
+    try {
+        const { inboxId, messageId } = req.params;
+        const updated = await store.markMessageRead(inboxId, messageId);
+        if (updated) {
+            res.json({ success: true });
+        } else {
+            res.status(404).json({ error: 'Message not found' });
+        }
+    } catch (err) {
+        console.error('Error marking message as read:', err);
+        res.status(500).json({ error: 'Failed to update message' });
     }
 });
 
 // Delete message
-app.delete('/api/inbox/:inboxId/message/:messageId', (req, res) => {
-    const { inboxId, messageId } = req.params;
-    const inboxMessages = messages.get(inboxId) || [];
-    const filtered = inboxMessages.filter(m => m.id !== messageId);
-
-    if (filtered.length !== inboxMessages.length) {
-        messages.set(inboxId, filtered);
-        const inbox = inboxes.get(inboxId);
-        if (inbox) {
-            inbox.messageCount = filtered.length;
-            inboxes.set(inboxId, inbox);
+app.delete('/api/inbox/:inboxId/message/:messageId', async (req, res) => {
+    try {
+        const { inboxId, messageId } = req.params;
+        const deleted = await store.deleteMessage(inboxId, messageId);
+        if (deleted) {
+            res.json({ success: true });
+        } else {
+            res.status(404).json({ error: 'Message not found' });
         }
-        res.json({ success: true });
-    } else {
-        res.status(404).json({ error: 'Message not found' });
+    } catch (err) {
+        console.error('Error deleting message:', err);
+        res.status(500).json({ error: 'Failed to delete message' });
     }
 });
 
