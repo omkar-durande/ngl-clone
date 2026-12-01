@@ -36,6 +36,14 @@
 
         <!-- Create Inbox Card -->
         <div class="bg-white/95 backdrop-blur-lg rounded-3xl card-shadow p-8">
+            <div id="savedInboxesSection" class="hidden mb-6 pb-6 border-b border-gray-100">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">Your Saved Inbox</h3>
+                    <span id="savedInboxCount" class="text-xs text-purple-600 font-medium"></span>
+                </div>
+                <div id="savedInboxesList" class="space-y-2"></div>
+            </div>
+
             <div class="text-center mb-8">
                 <h2 class="text-2xl font-semibold text-gray-900 mb-2">Create your link</h2>
                 <p class="text-gray-500">Share it anywhere. Receive anonymous messages.</p>
@@ -169,9 +177,76 @@
         const utmMedium = document.getElementById('utmMedium');
         const customUtmUrl = document.getElementById('customUtmUrl');
         const copyCustomUrl = document.getElementById('copyCustomUrl');
+        const savedInboxesSection = document.getElementById('savedInboxesSection');
+        const savedInboxCount = document.getElementById('savedInboxCount');
+        const savedInboxesList = document.getElementById('savedInboxesList');
+
+        const SAVED_INBOXES_KEY = 'ngl_saved_inboxes';
 
         let currentInboxId = null;
         let baseSendUrl = '';
+
+        function getSavedInboxes() {
+            try {
+                const raw = localStorage.getItem(SAVED_INBOXES_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed.filter(item => item && item.inboxId) : [];
+            } catch (err) {
+                return [];
+            }
+        }
+
+        function saveInboxEntry(data) {
+            try {
+                const origin = window.location.origin;
+                const entry = {
+                    inboxId: data.inboxId,
+                    inboxUrl: data.inboxUrl || `${origin}/inbox/${data.inboxId}`,
+                    sendUrl: data.sendUrl || `${origin}/send/${data.inboxId}`,
+                    createdAt: data.createdAt || new Date().toISOString(),
+                    messageCount: data.messageCount || 0,
+                    updatedAt: new Date().toISOString()
+                };
+                const list = getSavedInboxes().filter(item => item.inboxId !== data.inboxId);
+                list.unshift(entry);
+                localStorage.setItem(SAVED_INBOXES_KEY, JSON.stringify(list.slice(0, 20)));
+
+                const inboxKey = `ngl_inbox_${data.inboxId}`;
+                if (!localStorage.getItem(inboxKey)) {
+                    localStorage.setItem(inboxKey, JSON.stringify({
+                        inboxId: data.inboxId,
+                        createdAt: entry.createdAt,
+                        messages: [],
+                        messageLogs: [],
+                        clickLogs: [],
+                        updatedAt: entry.updatedAt
+                    }));
+                }
+            } catch (err) {
+                console.error('Failed to save inbox:', err);
+            }
+        }
+
+        function renderSavedInboxes() {
+            const list = getSavedInboxes();
+            if (list.length === 0) {
+                savedInboxesSection.classList.add('hidden');
+                return;
+            }
+            savedInboxesSection.classList.remove('hidden');
+            savedInboxCount.textContent = `${list.length} saved`;
+            savedInboxesList.innerHTML = list.slice(0, 3).map(item => `
+                <a href="/inbox/${encodeURIComponent(item.inboxId)}" class="flex items-center justify-between p-3 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-100 transition-colors">
+                    <div class="min-w-0">
+                        <p class="text-sm font-semibold text-gray-900 font-mono truncate">ID: ${item.inboxId}</p>
+                        <p class="text-xs text-gray-500">${item.messageCount || 0} messages saved</p>
+                    </div>
+                    <span class="text-xs font-semibold text-purple-600 shrink-0 ml-2">Open Inbox →</span>
+                </a>
+            `).join('');
+        }
+
+        renderSavedInboxes();
 
         function updateCustomUrl() {
             if (!baseSendUrl || !utmSource.value) {
@@ -201,6 +276,9 @@
                     baseSendUrl = data.sendUrl;
                     shareUrl.value = data.sendUrl;
                     goToInbox.href = `/inbox/${data.inboxId}`;
+
+                    saveInboxEntry(data);
+                    renderSavedInboxes();
 
                     // Generate QR code
                     const qrResponse = await fetch(`/api/qr/${data.inboxId}`);

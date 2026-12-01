@@ -294,9 +294,56 @@
 
         let currentMessages = [];
         let currentLogs = [];
+        let currentCreatedAt = null;
+        let currentClickLogs = [];
         let pollingInterval = null;
         let analyticsInterval = null;
         let currentTab = 'messages';
+        let hasAttemptedRestore = false;
+
+        const INBOX_STORAGE_KEY = `ngl_inbox_${inboxId}`;
+        const SAVED_INBOXES_KEY = 'ngl_saved_inboxes';
+
+        function loadInboxLocally() {
+            try {
+                const raw = localStorage.getItem(INBOX_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (err) {
+                return null;
+            }
+        }
+
+        function saveInboxLocally({ createdAt, messages, messageLogs, clickLogs } = {}) {
+            try {
+                const existing = loadInboxLocally() || {};
+                const payload = {
+                    inboxId,
+                    createdAt: createdAt || existing.createdAt || currentCreatedAt || new Date().toISOString(),
+                    messages: messages !== undefined ? messages : (existing.messages || currentMessages),
+                    messageLogs: messageLogs !== undefined ? messageLogs : (existing.messageLogs || currentLogs),
+                    clickLogs: clickLogs !== undefined ? clickLogs : (existing.clickLogs || currentClickLogs),
+                    updatedAt: new Date().toISOString()
+                };
+                localStorage.setItem(INBOX_STORAGE_KEY, JSON.stringify(payload));
+
+                const listRaw = localStorage.getItem(SAVED_INBOXES_KEY);
+                const list = listRaw ? JSON.parse(listRaw) : [];
+                const origin = window.location.origin;
+                const entry = {
+                    inboxId,
+                    inboxUrl: `${origin}/inbox/${inboxId}`,
+                    sendUrl: `${origin}/send/${inboxId}`,
+                    createdAt: payload.createdAt,
+                    messageCount: payload.messages.length,
+                    updatedAt: payload.updatedAt
+                };
+                const filtered = Array.isArray(list) ? list.filter(item => item && item.inboxId !== inboxId) : [];
+                filtered.unshift(entry);
+                localStorage.setItem(SAVED_INBOXES_KEY, JSON.stringify(filtered.slice(0, 20)));
+            } catch (err) {
+                console.error('Failed to save inbox locally:', err);
+            }
+        }
 
         // Format timestamp
         function formatTime(isoString) {
@@ -467,6 +514,11 @@
 
         // Mark as read
         async function markAsRead(messageId) {
+            const msg = currentMessages.find(m => m.id === messageId);
+            if (msg && !msg.isRead) {
+                msg.isRead = true;
+                saveInboxLocally({ messages: currentMessages });
+            }
             try {
                 await fetch(`/api/inbox/${inboxId}/read/${messageId}`, { method: 'POST' });
             } catch (err) {
@@ -479,17 +531,45 @@
             try {
                 const response = await fetch(`/api/inbox/${inboxId}`);
                 if (!response.ok) {
-                    if (response.status === 404) {
-                        window.location.href = '/';
-                        return;
-                    }
-                    throw new Error('Failed to fetch');
+                    throw new Error(`Failed to fetch (${response.status})`);
                 }
-                const data = await response.json();
+                let data = await response.json();
+                const local = loadInboxLocally();
+
+                // If server lost ephemeral data (e.g. cold start) and we have local backup, restore it
+                if (!hasAttemptedRestore && local && Array.isArray(local.messages) && local.messages.length > (data.messages || []).length) {
+                    hasAttemptedRestore = true;
+                    const restoreRes = await fetch(`/api/inbox/${inboxId}/restore`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            createdAt: local.createdAt,
+                            messages: local.messages,
+                            messageLogs: local.messageLogs || [],
+                            clickLogs: local.clickLogs || []
+                        })
+                    });
+                    if (restoreRes.ok) {
+                        data = await restoreRes.json();
+                    }
+                }
+
+                currentCreatedAt = data.createdAt || currentCreatedAt;
                 inboxIdDisplay.textContent = `ID: ${inboxId}`;
                 renderMessages(data.messages || [], data.messageLogs || []);
+                saveInboxLocally({
+                    createdAt: currentCreatedAt,
+                    messages: data.messages || [],
+                    messageLogs: data.messageLogs || []
+                });
             } catch (err) {
                 console.error('Error fetching inbox:', err);
+                const local = loadInboxLocally();
+                if (local && currentMessages.length === 0) {
+                    currentCreatedAt = local.createdAt || currentCreatedAt;
+                    inboxIdDisplay.textContent = `ID: ${inboxId}`;
+                    renderMessages(local.messages || [], local.messageLogs || []);
+                }
             }
         }
 
@@ -554,7 +634,7 @@
         shareEmptyBtn.addEventListener('click', openShareModal);
         closeModal.addEventListener('click', closeShareModal);
         modalCopyUrl.addEventListener('click', copyShareUrl);
-        newInboxBtn.addEventListener('click', () => window.location.href = '/');
+        newInboxBtn.addEventListener('click', () => window.location.href = '/?new=1');
         closeDetailModal.addEventListener('click', () => {
             detailModal.classList.add('hidden');
             detailModal.classList.remove('flex');
@@ -570,6 +650,17 @@
                 detailModal.classList.remove('flex');
             }
         });
+
+        // Load locally saved inbox immediately, then sync with server
+        inboxIdDisplay.textContent = `ID: ${inboxId}`;
+        const initialLocal = loadInboxLocally();
+        if (initialLocal) {
+            currentCreatedAt = initialLocal.createdAt || null;
+            currentClickLogs = initialLocal.clickLogs || [];
+            renderMessages(initialLocal.messages || [], initialLocal.messageLogs || []);
+        } else {
+            saveInboxLocally({ messages: [], messageLogs: [], clickLogs: [] });
+        }
 
         // Initial load and polling
         fetchInbox();
@@ -587,6 +678,10 @@
                 const response = await fetch(`/api/analytics/${inboxId}`);
                 if (!response.ok) throw new Error('Failed to fetch analytics');
                 const data = await response.json();
+                if (Array.isArray(data.recentClicks)) {
+                    currentClickLogs = data.recentClicks;
+                    saveInboxLocally({ clickLogs: currentClickLogs });
+                }
                 renderAnalytics(data);
             } catch (err) {
                 console.error('Error fetching analytics:', err);

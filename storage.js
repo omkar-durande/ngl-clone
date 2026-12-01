@@ -12,6 +12,28 @@ const kvUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const kvToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 const useKV = Boolean(kvUrl && kvToken);
 
+function mergeById(existing = [], incoming = [], idKey = 'id') {
+    const map = new Map();
+    for (const item of existing) {
+        if (item && item[idKey]) {
+            map.set(item[idKey], item);
+        }
+    }
+    for (const item of incoming) {
+        if (item && item[idKey]) {
+            const prev = map.get(item[idKey]);
+            if (!prev) {
+                map.set(item[idKey], item);
+            } else if (item.isRead && !prev.isRead) {
+                map.set(item[idKey], { ...prev, isRead: true });
+            }
+        }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+        return new Date(b.timestamp || 0) - new Date(a.timestamp || 0);
+    });
+}
+
 class KVStore {
     constructor(url, token) {
         this.url = url.replace(/\/+$/, '');
@@ -64,6 +86,43 @@ class KVStore {
     async hasInbox(inboxId) {
         const exists = await this.command('EXISTS', `inbox:${inboxId}`);
         return exists === 1;
+    }
+
+    async ensureInbox(inboxId, createdAt = new Date().toISOString()) {
+        const existing = await this.getInbox(inboxId);
+        if (existing) return existing;
+        const inboxData = { id: inboxId, createdAt, messageCount: 0 };
+        await this.createInbox(inboxId, inboxData);
+        return inboxData;
+    }
+
+    async restoreInbox(inboxId, { createdAt, messages = [], messageLogs = [], clickLogs = [] } = {}) {
+        const [existingInbox, existingMsgs, existingLogs, existingClicks] = await Promise.all([
+            this.getInbox(inboxId),
+            this.getMessages(inboxId),
+            this.getMessageLogs(inboxId),
+            this.getClickLogs(inboxId)
+        ]);
+
+        const mergedMsgs = mergeById(existingMsgs, messages, 'id');
+        const mergedLogs = mergeById(existingLogs, messageLogs, 'messageId');
+        const mergedClicks = mergeById(existingClicks, clickLogs, 'clickId');
+
+        const inbox = existingInbox || {
+            id: inboxId,
+            createdAt: createdAt || new Date().toISOString(),
+            messageCount: 0
+        };
+        inbox.messageCount = mergedMsgs.length;
+
+        await Promise.all([
+            this.setJSON(`inbox:${inboxId}`, inbox),
+            this.setJSON(`messages:${inboxId}`, mergedMsgs),
+            this.setJSON(`messageLogs:${inboxId}`, mergedLogs),
+            this.setJSON(`clickLogs:${inboxId}`, mergedClicks)
+        ]);
+
+        return { inbox, messages: mergedMsgs, messageLogs: mergedLogs };
     }
 
     async getMessages(inboxId) {
@@ -205,6 +264,39 @@ class FileStore {
     async hasInbox(inboxId) {
         this.ensureLoaded();
         return Object.prototype.hasOwnProperty.call(this.data.inboxes, inboxId);
+    }
+
+    async ensureInbox(inboxId, createdAt = new Date().toISOString()) {
+        this.ensureLoaded();
+        if (this.data.inboxes[inboxId]) {
+            return this.data.inboxes[inboxId];
+        }
+        const inboxData = { id: inboxId, createdAt, messageCount: 0 };
+        await this.createInbox(inboxId, inboxData);
+        return inboxData;
+    }
+
+    async restoreInbox(inboxId, { createdAt, messages = [], messageLogs = [], clickLogs = [] } = {}) {
+        this.ensureLoaded();
+        const existingInbox = this.data.inboxes[inboxId];
+        const mergedMsgs = mergeById(this.data.messages[inboxId] || [], messages, 'id');
+        const mergedLogs = mergeById(this.data.messageLogs[inboxId] || [], messageLogs, 'messageId');
+        const mergedClicks = mergeById(this.data.clickLogs[inboxId] || [], clickLogs, 'clickId');
+
+        const inbox = existingInbox || {
+            id: inboxId,
+            createdAt: createdAt || new Date().toISOString(),
+            messageCount: 0
+        };
+        inbox.messageCount = mergedMsgs.length;
+
+        this.data.inboxes[inboxId] = inbox;
+        this.data.messages[inboxId] = mergedMsgs;
+        this.data.messageLogs[inboxId] = mergedLogs;
+        this.data.clickLogs[inboxId] = mergedClicks;
+
+        await this.persist();
+        return { inbox, messages: mergedMsgs, messageLogs: mergedLogs };
     }
 
     async getMessages(inboxId) {

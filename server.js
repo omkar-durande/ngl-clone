@@ -8,6 +8,10 @@ const store = require('./storage');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+function isValidInboxId(inboxId) {
+    return typeof inboxId === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(inboxId);
+}
+
 // IP Geolocation cache (avoid repeated API calls for same IP)
 const geoCache = new Map();
 const GEO_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
@@ -114,15 +118,15 @@ app.post('/api/inbox', async (req, res) => {
     }
 });
 
-// Get inbox info
+// Get inbox info (auto-initializes valid inbox IDs so links never expire)
 app.get('/api/inbox/:inboxId', async (req, res) => {
     try {
         const { inboxId } = req.params;
-        const inbox = await store.getInbox(inboxId);
-
-        if (!inbox) {
-            return res.status(404).json({ error: 'Inbox not found' });
+        if (!isValidInboxId(inboxId)) {
+            return res.status(404).json({ error: 'Invalid inbox ID' });
         }
+
+        const inbox = await store.ensureInbox(inboxId);
 
         const [msgs, logs] = await Promise.all([
             store.getMessages(inboxId),
@@ -140,6 +144,34 @@ app.get('/api/inbox/:inboxId', async (req, res) => {
     }
 });
 
+// Restore saved inbox data from client backup (e.g. after serverless cold start)
+app.post('/api/inbox/:inboxId/restore', async (req, res) => {
+    try {
+        const { inboxId } = req.params;
+        if (!isValidInboxId(inboxId)) {
+            return res.status(400).json({ error: 'Invalid inbox ID' });
+        }
+
+        const { createdAt, messages, messageLogs, clickLogs } = req.body || {};
+        const restored = await store.restoreInbox(inboxId, {
+            createdAt: typeof createdAt === 'string' ? createdAt : undefined,
+            messages: Array.isArray(messages) ? messages : [],
+            messageLogs: Array.isArray(messageLogs) ? messageLogs : [],
+            clickLogs: Array.isArray(clickLogs) ? clickLogs : []
+        });
+
+        res.json({
+            success: true,
+            ...restored.inbox,
+            messages: restored.messages,
+            messageLogs: restored.messageLogs
+        });
+    } catch (err) {
+        console.error('Error restoring inbox:', err);
+        res.status(500).json({ error: 'Failed to restore inbox' });
+    }
+});
+
 // Send anonymous message
 app.post('/api/send/:inboxId', async (req, res) => {
     try {
@@ -150,9 +182,10 @@ app.post('/api/send/:inboxId', async (req, res) => {
             return res.status(400).json({ error: 'Message content required' });
         }
 
-        if (!(await store.hasInbox(inboxId))) {
+        if (!isValidInboxId(inboxId)) {
             return res.status(404).json({ error: 'Inbox not found' });
         }
+        await store.ensureInbox(inboxId);
 
         const messageId = uuidv4();
         const timestamp = new Date().toISOString();
@@ -235,9 +268,10 @@ app.post('/api/track-click/:inboxId', async (req, res) => {
         const { inboxId } = req.params;
         const { utmParams, referrerInfo } = req.body;
 
-        if (!(await store.hasInbox(inboxId))) {
+        if (!isValidInboxId(inboxId)) {
             return res.status(404).json({ error: 'Inbox not found' });
         }
+        await store.ensureInbox(inboxId);
 
         const clickId = uuidv4();
         const timestamp = new Date().toISOString();
@@ -277,9 +311,10 @@ app.get('/api/analytics/:inboxId', async (req, res) => {
     try {
         const { inboxId } = req.params;
 
-        if (!(await store.hasInbox(inboxId))) {
+        if (!isValidInboxId(inboxId)) {
             return res.status(404).json({ error: 'Inbox not found' });
         }
+        await store.ensureInbox(inboxId);
 
         const [clicks, logs] = await Promise.all([
             store.getClickLogs(inboxId),
